@@ -34,3 +34,9 @@ Thumbs.db
 # Logs
 *.log
 logs/
+
+# Evaluation run artefacts — timestamped results and reports (too many to track)
+evaluation/results/*_results.json
+evaluation/results/*_report.txt
+evaluation/results/eval_summary_*.json
+

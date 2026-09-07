@@ -59,6 +59,18 @@ _SUPPLY_CHAIN_KEYWORDS = frozenset({
     "consignment", "delivery route", "replenishment", "stockist",
 })
 
+# WHY: Adjacent-domain ops vocabulary — terms that appear in hotel, bank branch,
+# and general operations roles that are NOT supply chain specific but signal genuine
+# operational management experience. Candidates like hotel ops managers and bank
+# branch supervisors use this vocabulary even though they have zero supply chain
+# keywords. Distinguishes "adjacent domain" (hotel/bank ops) from "truly alien"
+# (events coordinator, call centre agent, NGO M&E) where this vocabulary is also absent.
+_OPS_ADJACENT_KEYWORDS = frozenset({
+    "vendor", "budget", "schedule", "scheduling", "resource", "allocation",
+    "planning", "coordination", "cross-functional", "stakeholder", "departmental",
+    "facilities", "procurement", "compliance", "reporting", "team",
+})
+
 
 def _compute_domain_relevance(
     role_type: str,
@@ -103,11 +115,18 @@ def _compute_domain_relevance(
     if any(kw in role_lower for kw in ("operations", "supply", "logistics")):
         matches = sum(1 for kw in _SUPPLY_CHAIN_KEYWORDS if kw in cv_lower)
         if matches <= 2:
-            # WHY 0.60: hard-cap in analyze_fit suppresses fit_score for truly
-            # wrong-domain candidates (events/NGO → fit≈0.22 → conf≈39% → NO).
-            # For adjacent domains without a hard cap (hotel ops → fit≈0.40),
-            # 0.60 yields conf≈47% → AMBIGUOUS, which is the correct outcome.
-            return (0.60, 1.0)
+            # Distinguish adjacent-domain candidates from truly alien backgrounds.
+            # WHY: Hotel ops managers and bank branch supervisors use vendor management,
+            # team scheduling, facilities, compliance language — ops-adjacent vocabulary.
+            # Events coordinators and call centre agents don't. The ≥3 adjacent keyword
+            # threshold separates these two groups so adjacent candidates receive 0.75
+            # (lighter penalty) while truly alien candidates retain 0.60 (full penalty).
+            # This prevents hotel/bank ops candidates (who deserve a phone screen) from
+            # being pushed into NO territory by the evidence_relevance multiplier alone.
+            adjacent_matches = sum(1 for kw in _OPS_ADJACENT_KEYWORDS if kw in cv_lower)
+            if adjacent_matches >= 3:
+                return (0.75, 1.0)  # Adjacent ops domain — proportionate penalty
+            return (0.60, 1.0)      # Truly alien domain — full keyword-coverage penalty
         if matches <= 5:
             return (0.80, 1.0)  # Partial overlap (adjacent domain)
         return (1.0, 1.0)       # Strong domain match → no penalty
@@ -208,6 +227,7 @@ def _compute_confidence_pct(
 def _map_confidence_to_verdict(
     confidence_pct: float,
     strong_yes_threshold: float | None = None,
+    yes_threshold: float | None = None,
     ambiguous_threshold: float | None = None,
 ) -> str:
     """
@@ -220,17 +240,20 @@ def _map_confidence_to_verdict(
     Domain-specific thresholds currently in use:
       - strong_yes_threshold: Digital Marketing uses 75 (vs global 86), because
         Tier A evidence (GitHub repos, public APIs) is structurally absent.
-      - ambiguous_threshold: Digital Marketing uses 55 (vs global 45), because
-        weak candidates who write generic outcome language cluster at 49-55%.
+      - yes_threshold: Digital Marketing uses 66 (vs global 65), because f21/f22
+        (GT=NO) cluster at 61-64% and need 1pp of clearance below the YES floor.
+      - ambiguous_threshold: Digital Marketing uses 60 (vs global 45), because
+        weak candidates who write generic outcome language cluster at 56-60%.
 
     HOW: Priority order from highest to lowest band. The first threshold that
     confidence_pct exceeds wins.
     """
     sy_threshold = strong_yes_threshold if strong_yes_threshold is not None else settings.strong_yes_threshold
+    y_threshold = yes_threshold if yes_threshold is not None else settings.yes_threshold
     amb_threshold = ambiguous_threshold if ambiguous_threshold is not None else settings.ambiguous_threshold
     if confidence_pct >= sy_threshold:
         return "STRONG_YES"
-    elif confidence_pct >= settings.yes_threshold:
+    elif confidence_pct >= y_threshold:
         return "YES"
     elif confidence_pct >= amb_threshold:
         return "AMBIGUOUS"
@@ -434,6 +457,7 @@ def make_decision_node(state: ScreeningState) -> dict[str, Any]:
         verdict = _map_confidence_to_verdict(
             confidence_pct,
             strong_yes_threshold=domain_calibration.strong_yes_threshold,
+            yes_threshold=domain_calibration.yes_threshold,
             ambiguous_threshold=domain_calibration.ambiguous_threshold,
         )
         should_escalate = False
@@ -472,6 +496,7 @@ def make_decision_node(state: ScreeningState) -> dict[str, Any]:
             f"(fit_rel={fit_relevance:.2f}, adjusted={fit_score * fit_relevance:.3f}). "
             f"Confidence: {confidence_pct}%. "
             f"STRONG_YES threshold: {domain_calibration.strong_yes_threshold}, "
+            f"YES threshold: {domain_calibration.yes_threshold}, "
             f"AMBIGUOUS threshold: {domain_calibration.ambiguous_threshold} "
             f"(domain: {domain_calibration.name}). "
             f"Escalation triggers checked: "

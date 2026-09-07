@@ -461,40 +461,41 @@ def _compute_deterministic_signals(
     # check produces systematic false positives — e.g. "Expert: Salesforce" fails
     # conflict check because a sales rep writes "closed $2M ARR" not "used Salesforce
     # to close $2M ARR". calibration.skill_conflict_check_enabled handles this.
+    #
+    # WHY cv_text scan instead of skills_stated: The parse_candidate LLM often strips
+    # proficiency labels when building skills_stated — "Expert: Kubernetes, Terraform"
+    # becomes ["Kubernetes", "Terraform"], losing the "Expert" signal entirely. Raw CV
+    # text always preserves the format the candidate wrote, so "Expert: X" is reliably
+    # detected here. This was the root cause of c04's skill conflict not being flagged.
     skill_conflicts: list[str] = []
     if calibration.skill_conflict_check_enabled:
-        PROFICIENCY_MARKERS = ["expert", "proficient", "advanced", "expert:", "proficient:"]
-        for skill in candidate_profile.skills_stated:
-            skill_lower = skill.lower()
-            is_high_proficiency = any(m in skill_lower for m in PROFICIENCY_MARKERS)
-            if is_high_proficiency:
-                # Extract the skill name (strip proficiency label and parentheses)
-                skill_name = re.sub(
-                    r"\b(expert|proficient|advanced|intermediate|beginner)\b[:\s]*",
-                    "",
-                    skill_lower,
-                    flags=re.IGNORECASE,
-                ).strip(" :()")
-                # WHY: Use regex word extraction, not .split() — split() leaves commas
-                # attached to tokens ("kubernetes," != "kubernetes"), causing false negatives
-                # when skills_stated contains comma-separated lists like
-                # "Expert: Kubernetes, Terraform, ML pipelines"
-                skill_tokens = re.findall(r'\b[a-z][a-z0-9\-\.]{2,}\b', skill_name)
-                # Filter generic English words that aren't skill names
-                _GENERIC_TOKENS = {"and", "the", "for", "with", "use", "all", "not", "any",
-                                   "python", "java", "sql"}  # common languages often implied
-                skill_tokens = [t for t in skill_tokens if t not in _GENERIC_TOKENS]
-                # WHY: Use missing-count not any/all — a grouped skill like
-                # "Expert: Python, Kubernetes, Terraform" should still be flagged
-                # if 2+ specific tools are absent, even if "python" is found.
-                missing_tokens = [t for t in skill_tokens if t not in all_achievements_text]
-                # WHY: Use a missing ratio (not absolute count) — a Proficient group
-                # where 50% of tools aren't mentioned is fine; one where 80%+ of Expert
-                # tools are absent is a real conflict. Threshold: ≥70% missing = conflict.
-                missing_ratio = len(missing_tokens) / len(skill_tokens) if skill_tokens else 0.0
-                found_in_work = missing_ratio < 0.70
-                if not found_in_work:
-                    skill_conflicts.append(skill)
+        _EXPERT_LINE_RE = re.compile(
+            r"^\s*(expert|proficient|advanced)[:\s]+(.+?)$",
+            re.IGNORECASE | re.MULTILINE,
+        )
+        # WHY these tokens are excluded: common languages (python, java, sql) are
+        # almost always present in JD and role context — excluding them prevents
+        # false negatives on grouped expert lines like "Expert: Python, Kubernetes"
+        # where Python happens to appear somewhere but Kubernetes does not.
+        _GENERIC_SKILL_TOKENS = frozenset({
+            "and", "the", "for", "with", "use", "all", "not", "any",
+            "python", "java", "sql",
+        })
+        for match in _EXPERT_LINE_RE.finditer(screening_input.cv_text):
+            raw_skill_line = match.group(0).strip()   # full "Expert: Kubernetes, Terraform"
+            skill_text = match.group(2).lower()         # "kubernetes, terraform, ..."
+            skill_tokens = re.findall(r'\b[a-z][a-z0-9\-\.]{2,}\b', skill_text)
+            skill_tokens = [t for t in skill_tokens if t not in _GENERIC_SKILL_TOKENS]
+            if not skill_tokens:
+                continue
+            missing_tokens = [t for t in skill_tokens if t not in all_achievements_text]
+            # WHY ≥70% threshold: catches cases where 1-2 tokens appear coincidentally
+            # while the majority of the claimed Expert skill set is absent. A grouped
+            # "Expert: Python, Kubernetes, Terraform" where Python is filtered and
+            # Kubernetes/Terraform are absent should still flag as a conflict.
+            missing_ratio = len(missing_tokens) / len(skill_tokens)
+            if missing_ratio >= 0.70:
+                skill_conflicts.append(raw_skill_line)
 
     # ── Domain keyword count (domain-calibrated, applied to all domains) ──────
     # WHY: Previously only computed for operations/supply-chain roles. Now computed
@@ -637,7 +638,15 @@ def _render_deterministic_facts(signals: dict) -> str:
     # ── Hard cap alien domains ─────────────────────────────────────────────────
     alien_domains = signals.get("hard_cap_alien_domains", [])
     if alien_domains:
-        lines.append(f"Non-transferable backgrounds for {detected_domain} (hard-cap triggers):")
+        lines.append(f"Non-transferable backgrounds for {detected_domain}:")
+        lines.append(
+            "  DENSITY RULE: Only generate a domain mismatch silence flag at "
+            "severity=\"high\" if ≥70% of this candidate's career duration is in a "
+            "SINGLE domain from the list below. For candidates whose career spans "
+            "multiple non-target domains (e.g. hotel ops + banking branch ops), use "
+            "severity=\"medium\" — their background is adjacent-domain, not wholesale "
+            "alien. Adjacent domain = worth probing, not worth rejecting."
+        )
         for ad in alien_domains:
             lines.append(f"  • {ad}")
 

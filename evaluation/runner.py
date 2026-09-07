@@ -496,12 +496,22 @@ async def run_evaluation(
     )
 
     # ── Run SCREEN ─────────────────────────────────────────────────────────────
+    # WHY: Semaphore caps concurrent candidates at 3. Without this, all N candidates
+    # fire simultaneously — each making 6-8 LLM calls — which hits Anthropic (and
+    # OpenRouter) rate limits and causes random 429/timeout failures. 3 concurrent
+    # candidates = ~18-24 concurrent LLM calls, well within tier limits.
     screen_results: list[Optional[dict]]
     if run_screen:
         console.print("\n[bold blue]Running SCREEN pipeline (parallel)...[/bold blue]")
         start = time.monotonic()
+        sem = asyncio.Semaphore(3)
+
+        async def _run_with_sem(c: dict) -> Optional[dict]:
+            async with sem:
+                return await _run_screen_candidate(c)
+
         screen_results = list(
-            await asyncio.gather(*[_run_screen_candidate(c) for c in candidates])
+            await asyncio.gather(*[_run_with_sem(c) for c in candidates])
         )
         elapsed = time.monotonic() - start
         errors = [r for r in screen_results if r and r.get("error")]
@@ -521,8 +531,14 @@ async def run_evaluation(
     if run_baseline:
         console.print("\n[bold blue]Running baseline (parallel)...[/bold blue]")
         start = time.monotonic()
+        sem_b = asyncio.Semaphore(3)
+
+        async def _run_baseline_with_sem(c: dict) -> dict:
+            async with sem_b:
+                return await _run_baseline_candidate(c)
+
         baseline_results = list(
-            await asyncio.gather(*[_run_baseline_candidate(c) for c in candidates])
+            await asyncio.gather(*[_run_baseline_with_sem(c) for c in candidates])
         )
         elapsed = time.monotonic() - start
         errors_b = [r for r in baseline_results if r.get("error")]

@@ -26,6 +26,7 @@ from typing import Any
 
 from screen.agent.graph import screening_graph
 from screen.core.config import settings
+from screen.core.domain_calibration import get_calibration
 from screen.core.exceptions import ScreenException
 from screen.core.logging_config import get_logger, setup_logging
 from screen.schemas.input import ScreeningInput
@@ -154,18 +155,27 @@ async def _screen_candidate_single(screening_input: ScreeningInput) -> Screening
 async def screen_candidate_with_ensemble(
     screening_input: ScreeningInput,
     ensemble_threshold_low: float = 45.0,
-    ensemble_threshold_high: float = 75.0,
+    ensemble_threshold_high: float | None = None,
     ensemble_runs: int = 3,
 ) -> tuple[ScreeningState, int]:
     """
     WHY: LLM variance causes the same CV to receive different verdicts across
-    runs. For borderline candidates (45–75% confidence), running 3 times and
+    runs. For borderline candidates in the confidence band, running 3 times and
     taking majority verdict reduces variance from ±12pp to ±3pp.
 
-    HOW: Run once. If confidence is outside the borderline band (below 45% or
-    above 75%), return immediately — the result is reliable. If inside the band,
-    run 2 more times concurrently and take the majority verdict. If no majority
-    (all 3 different), take the median confidence run.
+    HOW: Run once. If confidence is outside the borderline band, return
+    immediately — the result is reliable. If inside the band, run 2 more times
+    concurrently and take the majority verdict. If no majority (all 3 different),
+    take the median confidence run.
+
+    WHY ensemble_threshold_high defaults to None (domain-calibrated):
+    The original fixed 75.0 upper bound left the STRONG_YES boundary band
+    (75%–domain_strong_yes_threshold%) completely outside ensemble coverage.
+    Candidates scoring 76-84% received single-run results despite being in the
+    most variance-prone region — just below STRONG_YES, above YES, so a ±5pp
+    LLM swing changes the verdict. Defaulting to None computes the threshold
+    as domain.strong_yes_threshold + 3.0 so ensemble coverage always extends
+    3pp above the STRONG_YES threshold, capturing the high-variance boundary zone.
 
     Args:
         screening_input: Validated ScreeningInput for one candidate.
@@ -173,8 +183,8 @@ async def screen_candidate_with_ensemble(
             Candidates with confidence below this are returned immediately
             (strong reject). Defaults to 45.0.
         ensemble_threshold_high: Upper bound of the borderline confidence band.
-            Candidates with confidence at or above this are returned immediately
-            (strong accept/reject). Defaults to 75.0.
+            None (default) → computed as domain.strong_yes_threshold + 3.0.
+            Pass an explicit float to override the domain-calibrated threshold.
         ensemble_runs: Total number of pipeline runs used when ensemble fires.
             Defaults to 3.
 
@@ -184,6 +194,17 @@ async def screen_candidate_with_ensemble(
         merged or synthesised state.
     """
     candidate_id = screening_input.candidate_id
+
+    # Compute domain-calibrated ensemble high threshold
+    # WHY: STRONG_YES boundary candidates (e.g. 77% for Marketing, 82% for SWE)
+    # sit outside the old fixed 75% upper bound and received single-run verdicts
+    # despite being the most variance-prone band. Adding 3pp above strong_yes_threshold
+    # captures the full boundary zone without triggering ensemble on clear STRONG_YES scores.
+    if ensemble_threshold_high is None:
+        domain_calibration = get_calibration(
+            screening_input.role_description or screening_input.role_type
+        )
+        ensemble_threshold_high = domain_calibration.strong_yes_threshold + 3.0
 
     # Run the pipeline once
     state1: ScreeningState = await _screen_candidate_single(screening_input)
@@ -204,6 +225,7 @@ async def screen_candidate_with_ensemble(
         "ensemble_voting: borderline confidence detected, firing ensemble",
         candidate_id=candidate_id,
         confidence_pct=confidence1,
+        ensemble_band=f"{ensemble_threshold_low}–{ensemble_threshold_high}",
         ensemble_runs=ensemble_runs,
     )
 

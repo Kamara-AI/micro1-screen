@@ -99,11 +99,11 @@ def run_batch(batch_num: int) -> tuple[Optional[float], str, str]:
         if stderr:
             console.print(f"  [dim red]{stderr[:500]}[/dim red]")
 
-    # WHY: Parse "SCREEN exact match:      42%  (14/33)" from the text report
+    # WHY: Parse "  SCREEN:   90%  (9/10 correct)" from the text report
     # written to stdout. This is the canonical accuracy number — exact match only,
     # not directional. The runner writes this line to the report file and stdout.
     accuracy: Optional[float] = None
-    match = re.search(r"SCREEN exact match:\s+(\d+)%", stdout)
+    match = re.search(r"SCREEN:\s+(\d+)%", stdout)
     if match:
         accuracy = float(match.group(1))
 
@@ -187,7 +187,7 @@ def build_summary_table(
     """
     table = Table(
         title=f"SCREEN Eval Summary — {run_date}",
-        box=box.HEAVY_OUTLINE,
+        box=box.HEAVY_EDGE,
         show_header=True,
         header_style="bold blue",
         show_lines=False,
@@ -210,13 +210,13 @@ def build_summary_table(
         status = data["status"]
 
         if status == "pass":
-            status_text = "[bold green]✓ PASS[/bold green]"
+            status_text = "[bold green]PASS[/bold green]"
             delta_style = "green" if (delta is not None and delta >= 0) else "yellow"
         elif status == "regression":
-            status_text = "[bold red]✗ REGRESSION[/bold red]"
+            status_text = "[bold red]REGRESSION[/bold red]"
             delta_style = "red"
         else:
-            status_text = "[yellow]⚠ ERROR[/yellow]"
+            status_text = "[yellow]ERROR[/yellow]"
             delta_style = "red"
 
         table.add_row(
@@ -390,12 +390,12 @@ def main() -> int:
                 console.print(
                     f"  [bold red]WARNING: {batch_key} regression detected! "
                     f"Accuracy {accuracy:.1f}% vs baseline {baseline_val:.1f}% "
-                    f"(Δ={delta:+.1f}pp)[/bold red]"
+                    f"(delta={delta:+.1f}pp)[/bold red]"
                 )
             else:
                 console.print(
                     f"  [green]PASS: {batch_key} accuracy {accuracy:.1f}% "
-                    f"(baseline {baseline_val:.1f}%, Δ={delta:+.1f}pp)[/green]"
+                    f"(baseline {baseline_val:.1f}%, delta={delta:+.1f}pp)[/green]"
                 )
 
             results[batch_key] = {

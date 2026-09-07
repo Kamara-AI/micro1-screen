@@ -32,21 +32,7 @@ import re
 import time
 from typing import Optional
 
-from langchain_openai import ChatOpenAI
-
-from screen.core.config import settings
-
-
-_OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
-_OPENROUTER_HEADERS = {
-    "HTTP-Referer": "https://github.com/Kamara-AI/micro1-screen",
-    "X-Title": "SCREEN - micro1 Hackathon 2026",
-}
-
-# WHY: Same tier1 model as SCREEN (google/gemini-2.5-flash-lite) so the comparison
-# is fair — any accuracy delta is architecture, not model. If the operator overrides
-# OPENROUTER_MODEL_TIER1 in their .env, the baseline uses the same override.
-_BASELINE_MODEL = settings.openrouter_model_tier1
+from screen.core.llm_factory import build_llm, get_active_model
 
 _SYSTEM_PROMPT = """You are an AI assistant helping a recruiter pre-screen job candidates.
 You will be given a CV (resume) and a job description.
@@ -132,15 +118,10 @@ def run_baseline(cv_text: str, job_description: str) -> dict:
             - model (str): Model identifier used.
             - error (Optional[str]): Error message if the call failed.
     """
-    llm = ChatOpenAI(
-        model=_BASELINE_MODEL,
-        temperature=0.1,
-        openai_api_key=settings.openrouter_api_key,
-        openai_api_base=_OPENROUTER_BASE_URL,
-        default_headers=_OPENROUTER_HEADERS,
-        # WHY: No structured output — the whole point is to compare against
-        # unstructured text generation, which is the naive baseline.
-    )
+    # WHY: Use the same provider/model as SCREEN tier1 so the comparison is fair —
+    # any accuracy delta is architecture, not model. build_llm() picks the active
+    # provider automatically (OpenRouter, Anthropic, OpenAI, Gemini).
+    llm = build_llm("tier1")
 
     user_message = _USER_TEMPLATE.format(
         cv_text=cv_text.strip(),
@@ -171,7 +152,7 @@ def run_baseline(cv_text: str, job_description: str) -> dict:
         "reasoning": raw_text,
         "raw_response": raw_text,
         "latency_ms": latency_ms,
-        "model": _BASELINE_MODEL,
+        "model": get_active_model("tier1"),
         "error": error,
         # WHY: Estimate cost from token count approximation.
         # google/gemini-2.5-flash-lite is $0.10/1M input + $0.40/1M output tokens.

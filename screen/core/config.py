@@ -25,23 +25,28 @@ class Settings(BaseSettings):
         case_sensitive=False,
     )
 
-    # ── LLM APIs — provider chain: OpenRouter → OpenAI → Gemini ─────────────
+    # ── LLM APIs — provider chain: OpenRouter → Anthropic → OpenAI → Gemini ──
     # WHY: Provider chain gives us fallback without vendor lock-in. OpenRouter
     # is primary because it offers model routing, fallback, and cost arbitrage
-    # across 100+ models with a single API key. OpenAI is the direct fallback
-    # (same API format as OpenRouter — zero code change). Gemini is tertiary for
-    # backward compatibility with local dev environments.
+    # across 100+ models with a single API key. Anthropic direct is secondary
+    # (useful when OpenRouter credits are exhausted). OpenAI is tertiary
+    # (same API format as OpenRouter — zero code change). Gemini is quaternary
+    # for backward compatibility with local dev environments.
     openrouter_api_key: str = Field(
         default="",
         description="OpenRouter API key — primary provider (routes to any model)",
     )
+    anthropic_api_key: str = Field(
+        default="",
+        description="Anthropic API key — secondary provider (Claude models direct)",
+    )
     openai_api_key: str = Field(
         default="",
-        description="OpenAI API key — secondary provider (direct, same format as OpenRouter)",
+        description="OpenAI API key — tertiary provider (direct, same format as OpenRouter)",
     )
     gemini_api_key: str = Field(
         default="",
-        description="Gemini API key — tertiary fallback for local dev",
+        description="Gemini API key — quaternary fallback for local dev",
     )
 
     # ── External verification tool keys (optional) ────────────────────────────
@@ -119,18 +124,35 @@ class Settings(BaseSettings):
         description="OpenAI tier 3 — synthesis writing",
     )
 
-    # Gemini model names (tertiary fallback)
+    # Anthropic model names (secondary provider — direct Claude API)
+    # WHY: Haiku 4.5 is the cheapest Claude model (~$0.80/M input tokens) and
+    # handles all three tiers well. Use claude-sonnet-4-6 for tier2/3 if higher
+    # reasoning quality is needed at the cost of ~5x price increase.
+    anthropic_model_tier1: str = Field(
+        default="claude-haiku-4-5-20251001",
+        description="Anthropic tier 1 — fast extraction and generation",
+    )
+    anthropic_model_tier2: str = Field(
+        default="claude-haiku-4-5-20251001",
+        description="Anthropic tier 2 — reasoning and analysis",
+    )
+    anthropic_model_tier3: str = Field(
+        default="claude-haiku-4-5-20251001",
+        description="Anthropic tier 3 — synthesis and brief writing",
+    )
+
+    # Gemini model names (quaternary fallback)
     gemini_model_tier1: str = Field(
         default="gemini-1.5-flash",
-        description="Gemini tier 1 — fast extraction (tertiary fallback)",
+        description="Gemini tier 1 — fast extraction (quaternary fallback)",
     )
     gemini_model_tier2: str = Field(
         default="gemini-1.5-pro",
-        description="Gemini tier 2 — analysis (tertiary fallback)",
+        description="Gemini tier 2 — analysis (quaternary fallback)",
     )
     gemini_model_tier3: str = Field(
         default="gemini-1.5-pro",
-        description="Gemini tier 3 — brief writing (tertiary fallback)",
+        description="Gemini tier 3 — brief writing (quaternary fallback)",
     )
 
     llm_temperature: float = Field(

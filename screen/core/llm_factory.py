@@ -54,23 +54,27 @@ _OPENROUTER_HEADERS = {
 def _detect_provider() -> str:
     """
     WHY: Provider is determined by which API key is set — no extra config needed.
-    Priority: OpenRouter > OpenAI > Gemini. First key found wins.
+    Priority: OpenRouter > Anthropic > OpenAI > Gemini. First key found wins.
+    Anthropic is second so it acts as a direct fallback when OpenRouter credits
+    are exhausted — no config change needed, just set ANTHROPIC_API_KEY.
 
     Returns:
-        Provider string: "openrouter", "openai", or "gemini".
+        Provider string: "openrouter", "anthropic", "openai", or "gemini".
 
     Raises:
         RuntimeError: If no API key is configured for any provider.
     """
     if settings.openrouter_api_key:
         return "openrouter"
+    if settings.anthropic_api_key:
+        return "anthropic"
     if settings.openai_api_key:
         return "openai"
     if settings.gemini_api_key:
         return "gemini"
     raise RuntimeError(
         "No LLM API key configured. Set one of: "
-        "OPENROUTER_API_KEY (recommended), OPENAI_API_KEY, or GEMINI_API_KEY."
+        "OPENROUTER_API_KEY (recommended), ANTHROPIC_API_KEY, OPENAI_API_KEY, or GEMINI_API_KEY."
     )
 
 
@@ -92,6 +96,11 @@ def _model_for_tier(provider: str, tier: Tier) -> str:
             "tier1": settings.openrouter_model_tier1,
             "tier2": settings.openrouter_model_tier2,
             "tier3": settings.openrouter_model_tier3,
+        },
+        "anthropic": {
+            "tier1": settings.anthropic_model_tier1,
+            "tier2": settings.anthropic_model_tier2,
+            "tier3": settings.anthropic_model_tier3,
         },
         "openai": {
             "tier1": settings.openai_model_tier1,
@@ -176,7 +185,18 @@ def build_llm(tier: Tier) -> BaseChatModel:
 
         return ChatOpenAI(**kwargs)
 
-    else:  # gemini — tertiary fallback
+    elif provider == "anthropic":
+        from langchain_anthropic import ChatAnthropic
+
+        return ChatAnthropic(
+            model=model,
+            api_key=settings.anthropic_api_key,
+            temperature=settings.llm_temperature,
+            max_retries=settings.llm_max_retries,
+            timeout=settings.llm_timeout_seconds,
+        )
+
+    else:  # gemini — quaternary fallback
         from langchain_google_genai import ChatGoogleGenerativeAI
 
         return ChatGoogleGenerativeAI(
