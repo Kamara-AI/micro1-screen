@@ -480,7 +480,7 @@ def render_results(state: dict[str, Any]) -> None:
         if trajectory:
             with st.expander("Partial trajectory (debug)", expanded=False):
                 for entry in trajectory:
-                    st.markdown(f"**{entry.node_name}** ({entry.elapsed_ms}ms) — {entry.outcome}")
+                    st.markdown(f"**{entry.node}** ({entry.duration_ms}ms) — {entry.output_summary}")
         return
 
     verdict = decision.verdict
@@ -684,11 +684,11 @@ def render_results(state: dict[str, Any]) -> None:
             for entry in trajectory:
                 col_node, col_outcome, col_time = st.columns([2, 3, 1])
                 with col_node:
-                    st.markdown(f"**{entry.node_name}**")
+                    st.markdown(f"**{entry.node}**")
                 with col_outcome:
-                    st.markdown(entry.outcome)
+                    st.markdown(entry.output_summary)
                 with col_time:
-                    st.markdown(f"{entry.elapsed_ms}ms")
+                    st.markdown(f"{entry.duration_ms}ms")
 
     # ── Total pipeline cost ───────────────────────────────────────────────
     total_cost = state.get("total_cost_usd", 0.0)
