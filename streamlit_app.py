@@ -12,10 +12,46 @@ Pre-built examples let visitors demo without pasting their own data.
 """
 
 import asyncio
+import io
 import uuid
 from typing import Any
 
 import streamlit as st
+
+# ---------------------------------------------------------------------------
+# File upload helpers
+# ---------------------------------------------------------------------------
+def extract_text_from_pdf(file_bytes: bytes) -> str:
+    """Extract plain text from a PDF file."""
+    from PyPDF2 import PdfReader
+
+    reader = PdfReader(io.BytesIO(file_bytes))
+    pages = [page.extract_text() or "" for page in reader.pages]
+    return "\n\n".join(pages).strip()
+
+
+def extract_text_from_docx(file_bytes: bytes) -> str:
+    """Extract plain text from a DOCX file."""
+    from docx import Document
+
+    doc = Document(io.BytesIO(file_bytes))
+    return "\n".join(p.text for p in doc.paragraphs).strip()
+
+
+def extract_text_from_upload(uploaded_file) -> str | None:
+    """Extract text from an uploaded PDF, DOCX, or TXT file."""
+    if uploaded_file is None:
+        return None
+    file_bytes = uploaded_file.read()
+    name = uploaded_file.name.lower()
+    if name.endswith(".pdf"):
+        return extract_text_from_pdf(file_bytes)
+    elif name.endswith(".docx"):
+        return extract_text_from_docx(file_bytes)
+    elif name.endswith(".txt"):
+        return file_bytes.decode("utf-8", errors="replace").strip()
+    return None
+
 
 # ---------------------------------------------------------------------------
 # Page config — must be first Streamlit call
@@ -347,19 +383,35 @@ example = EXAMPLES[example_choice]
 col_cv, col_jd = st.columns(2)
 
 with col_cv:
+    cv_upload = st.file_uploader(
+        "Upload CV (PDF, DOCX, or TXT)",
+        type=["pdf", "docx", "txt"],
+        key="cv_upload",
+    )
+    cv_from_file = extract_text_from_upload(cv_upload) if cv_upload else None
+    if cv_from_file:
+        st.success(f"Extracted {len(cv_from_file):,} characters from {cv_upload.name}")
     cv_text = st.text_area(
         "Candidate CV (plain text)",
-        value=example["cv"],
+        value=cv_from_file or example["cv"],
         height=400,
-        placeholder="Paste the candidate's CV here...",
+        placeholder="Paste the candidate's CV here, or upload a file above...",
     )
 
 with col_jd:
+    jd_upload = st.file_uploader(
+        "Upload JD (PDF, DOCX, or TXT)",
+        type=["pdf", "docx", "txt"],
+        key="jd_upload",
+    )
+    jd_from_file = extract_text_from_upload(jd_upload) if jd_upload else None
+    if jd_from_file:
+        st.success(f"Extracted {len(jd_from_file):,} characters from {jd_upload.name}")
     jd_text = st.text_area(
         "Job Description",
-        value=example["jd"],
+        value=jd_from_file or example["jd"],
         height=400,
-        placeholder="Paste the job description here...",
+        placeholder="Paste the job description here, or upload a file above...",
     )
 
 # Configuration row

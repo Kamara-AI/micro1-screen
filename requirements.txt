@@ -19,3 +19,7 @@ PyGithub>=2.3
 
 # Streamlit frontend
 streamlit>=1.37
+
+# File upload support
+PyPDF2>=3.0
+python-docx>=1.0
